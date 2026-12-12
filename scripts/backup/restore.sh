@@ -33,6 +33,8 @@ export RESTIC_REPOSITORY RESTIC_PASSWORD
 
 MONGO_CONTAINER="${MONGO_CONTAINER:-glosan-mongo}"
 MONGO_DB="${MONGO_DB:-glosan}"
+# shellcheck source=mongo-login.sh
+source "$SCRIPT_DIR/mongo-login.sh"
 SNAPSHOT="${1:-latest}"
 
 echo "About to RESTORE snapshot '$SNAPSHOT' from $RESTIC_REPOSITORY."
@@ -53,10 +55,11 @@ ARCHIVE="$(find "$DEST" -name "$MONGO_DB.archive.gz" | head -1)"
 # som är nyare än backupen (t.ex. från en senare release) skulle annars ligga
 # kvar och peka på data som inte längre finns — släpp hela databasen först.
 echo "[restore] dropping the '$MONGO_DB' database…"
-docker exec "$MONGO_CONTAINER" mongosh --quiet "$MONGO_DB" --eval 'db.dropDatabase()'
+docker exec "${MONGO_LOGIN_ENV[@]}" "$MONGO_CONTAINER" mongosh --quiet "$MONGO_DB" \
+  --eval "$MONGO_SHELL_LOGIN_JS"' db.dropDatabase();'
 
 echo "[restore] restoring MongoDB…"
-docker exec -i "$MONGO_CONTAINER" mongorestore --archive --gzip --drop < "$ARCHIVE"
+mongo_tool mongorestore --archive --gzip --drop < "$ARCHIVE"
 
 echo "[restore] done. Restart the backend so it reconnects cleanly:"
 echo "  docker compose -f docker-compose.prod.yml restart backend"

@@ -74,7 +74,8 @@ Host storagebox
 ```bash
 cd ~/apps/glosan/scripts/backup
 cp backup.env.example backup.env && chmod 600 backup.env
-# edit backup.env — set RESTIC_PASSWORD to a long random string
+# edit backup.env — set RESTIC_PASSWORD to a long random string, and
+# MONGO_USER / MONGO_PASSWORD to the backup user (see below)
 ./backup.sh
 ```
 
@@ -90,6 +91,80 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now glosan-backup.timer glosan-backup-check.timer
 systemctl list-timers 'glosan-*' --no-pager
 ```
+
+## A database that asks for a login
+
+In production MongoDB runs with `--auth` on a network of its own (`db` in
+`docker-compose.prod.yml`), which only the backend joins. Four users live in
+the `admin` database:
+
+| User | Roles | Used by |
+|---|---|---|
+| `glosan-app` | `readWrite` on `glosan` | the backend, through `MONGO_URI` in `.env` |
+| `glosan-backup` | `backup`, `restore`, `readWrite` + `dbAdmin` on `glosan` | `backup.sh`, `restore.sh` (which drops the database first) and `drill.sh`, through `backup.env` |
+| `glosan-ro` | `read` on `glosan` | looking things up by hand |
+| `glosan-root` | `root` | creating or changing users |
+
+The passwords are long hex strings (`openssl rand -hex 32`), so they go into
+`MONGO_URI` without escaping. Keep all four in `~/apps/glosan/.env`, and in a
+password manager: the backup holds only the `glosan` database, not the users.
+Compose reads only `MONGO_URI`; the four password lines are for the steps
+below.
+
+```
+MONGO_APP_PASSWORD=<hex>
+MONGO_BACKUP_PASSWORD=<hex>
+MONGO_RO_PASSWORD=<hex>
+MONGO_ROOT_PASSWORD=<hex>
+MONGO_URI=mongodb://glosan-app:<MONGO_APP_PASSWORD>@mongo:27017/glosan?authSource=admin
+```
+
+### Creating the users
+
+Once per machine: before the first start with `--auth`, or on a fresh
+database already running with it (MongoDB lets a client inside the container
+create the first user). The passwords come from the environment, never the
+command line:
+
+```bash
+cd ~/apps/glosan
+export $(grep -E '^MONGO_(APP|BACKUP|RO|ROOT)_PASSWORD=' .env)
+docker exec -i -e MONGO_APP_PASSWORD -e MONGO_BACKUP_PASSWORD -e MONGO_RO_PASSWORD \
+  -e MONGO_ROOT_PASSWORD glosan-mongo mongosh --quiet admin <<'EOF'
+const e = process.env;
+db.createUser({ user: 'glosan-root', pwd: e.MONGO_ROOT_PASSWORD, roles: ['root'] });
+db.auth('glosan-root', e.MONGO_ROOT_PASSWORD);
+db.createUser({ user: 'glosan-app', pwd: e.MONGO_APP_PASSWORD, roles: [{ role: 'readWrite', db: 'glosan' }] });
+db.createUser({ user: 'glosan-backup', pwd: e.MONGO_BACKUP_PASSWORD,
+  roles: ['backup', 'restore', { role: 'readWrite', db: 'glosan' }, { role: 'dbAdmin', db: 'glosan' }] });
+db.createUser({ user: 'glosan-ro', pwd: e.MONGO_RO_PASSWORD, roles: [{ role: 'read', db: 'glosan' }] });
+EOF
+```
+
+`backup.env` then names the backup user:
+
+```bash
+MONGO_USER="glosan-backup"
+MONGO_PASSWORD="<the backup password>"
+MONGO_AUTH_DB="admin"
+```
+
+### Looking things up by hand
+
+```bash
+docker exec -it glosan-mongo mongosh -u glosan-ro --authenticationDatabase admin glosan
+```
+
+mongosh asks for the password, so it stays out of the shell history. A bare
+`docker exec glosan-mongo mongosh` still connects, but can read nothing.
+
+### A lost password
+
+Any user's password can be set again as `glosan-root`
+(`db.getSiblingDB('admin').changeUserPassword(...)`). If the root password is
+lost too, remove `--auth` from `docker-compose.prod.yml` for a moment, recreate
+the `mongo` container, change the password, and put `--auth` back: the database
+is on an internal network, so for those minutes only the backend can reach it.
 
 ## Restoring
 

@@ -34,6 +34,8 @@ export RESTIC_REPOSITORY RESTIC_PASSWORD
 
 MONGO_CONTAINER="${MONGO_CONTAINER:-glosan-mongo}"
 MONGO_DB="${MONGO_DB:-glosan}"
+# shellcheck source=mongo-login.sh
+source "$SCRIPT_DIR/mongo-login.sh"
 SNAPSHOT="${1:-latest}"
 DRILL=glosan-restore-drill
 
@@ -57,7 +59,9 @@ echo "[drill] fetched a $(du -h "$ARCHIVE" | cut -f1) archive"
 
 # The exact image production runs (by id — a newer pull of the same tag may be
 # waiting), but no network and capped memory, so it can never compete with the
-# live database for RAM. A leftover from an aborted run goes first.
+# live database for RAM. It starts without --auth: nothing can reach it, and the
+# drill logs in only to the live database. A leftover from an aborted run goes
+# first.
 IMAGE="$(docker inspect -f '{{.Image}}' "$MONGO_CONTAINER")"
 IMAGE_TAG="$(docker inspect -f '{{.Config.Image}}' "$MONGO_CONTAINER")"
 docker rm -fv "$DRILL" >/dev/null 2>&1 || true
@@ -72,7 +76,8 @@ echo "[drill] restored into a throwaway $IMAGE_TAG (${IMAGE:7:12}, the image pro
 COUNT='db.getCollectionNames().sort().forEach((c) =>
   print(c + " " + db.getCollection(c).countDocuments({}) + "/" + db.getCollection(c).getIndexes().length));'
 docker exec "$DRILL" mongosh --quiet "$MONGO_DB" --eval "$COUNT" | sort > "$FROM_BACKUP"
-docker exec "$MONGO_CONTAINER" mongosh --quiet "$MONGO_DB" --eval "$COUNT" | sort > "$LIVE"
+docker exec "${MONGO_LOGIN_ENV[@]}" "$MONGO_CONTAINER" mongosh --quiet "$MONGO_DB" \
+  --eval "$MONGO_SHELL_LOGIN_JS $COUNT" | sort > "$LIVE"
 
 echo "[drill] collection                 backup docs/indexes | live now"
 join -a1 -a2 -e '-' -o 0,1.2,2.2 "$FROM_BACKUP" "$LIVE" |

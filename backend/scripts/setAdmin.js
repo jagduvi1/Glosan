@@ -20,7 +20,8 @@ async function main() {
   }
 
   await mongoose.connect(MONGO_URI);
-  console.log(`Ansluten till ${MONGO_URI}\n`);
+  // Värd och databas, inte MONGO_URI: den bär databasens lösenord.
+  console.log(`Ansluten till ${mongoose.connection.host}/${mongoose.connection.name}\n`);
 
   let updated = 0;
   let already = 0;
