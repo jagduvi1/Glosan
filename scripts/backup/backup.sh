@@ -38,6 +38,8 @@ export RESTIC_REPOSITORY RESTIC_PASSWORD
 
 MONGO_CONTAINER="${MONGO_CONTAINER:-glosan-mongo}"
 MONGO_DB="${MONGO_DB:-glosan}"
+# shellcheck source=mongo-login.sh
+source "$SCRIPT_DIR/mongo-login.sh"
 KEEP_DAILY="${KEEP_DAILY:-7}"
 KEEP_WEEKLY="${KEEP_WEEKLY:-4}"
 KEEP_MONTHLY="${KEEP_MONTHLY:-6}"
@@ -54,7 +56,7 @@ trap 'rm -rf "$STAGE"' EXIT
 
 log "dumping MongoDB '$MONGO_DB' from $MONGO_CONTAINER…"
 mkdir -p "$STAGE/mongo"
-docker exec "$MONGO_CONTAINER" mongodump --db "$MONGO_DB" --archive --gzip > "$STAGE/mongo/$MONGO_DB.archive.gz"
+mongo_tool mongodump --db "$MONGO_DB" --archive --gzip > "$STAGE/mongo/$MONGO_DB.archive.gz"
 
 # A mongodump of an empty/missing database still exits 0 and writes a tiny
 # archive. Refuse to upload that — it would silently rotate away good
